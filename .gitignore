@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnp.*
+
+# Build outputs and caches
+.next/
+out/
+dist/
+build/
+.turbo/
+.vercel/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Secrets: apply to every project in this repository
+.env*
+!.env.example
+*.pem
+*.key
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
