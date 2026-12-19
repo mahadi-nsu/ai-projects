@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { sendMessage } from "@/lib/send-message";
 
-type Message = { id: string; role: "user" | "assistant"; content: string };
+type Message = { id: string; role: "user" | "assistant"; content: string; interrupted?: boolean; truncated?: boolean };
 
 export default function Home() {
   const [input, setInput] = useState("");
@@ -12,33 +12,54 @@ export default function Home() {
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     if (messages.length || isSending) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
     }
   }, [messages, isSending]);
 
   async function handleSend() {
     const text = input.trim();
-    if (!text || isSending) return;
+    if (!text || sendingRef.current) return;
+    sendingRef.current = true;
 
     const userMessage: Message = { id: crypto.randomUUID(), role: "user", content: text };
+    const assistantId = crypto.randomUUID();
+    let receivedText = false;
     setError(null);
     setIsSending(true);
-    setMessages((current) => [...current, userMessage]);
+    setMessages((current) => [...current, userMessage, {
+      id: assistantId, role: "assistant", content: "",
+    }]);
 
     try {
-      // The UI calls your learning function. Implement its request in src/lib/send-message.ts.
-      const data = await sendMessage(text);
-      setMessages((current) => [...current, {
-        id: crypto.randomUUID(), role: "assistant", content: data.reply,
-      }]);
+      const data = await sendMessage(text, (replySoFar) => {
+        if (!replySoFar) return;
+        receivedText = true;
+        setMessages((current) => current.map((message) =>
+          message.id === assistantId ? { ...message, content: replySoFar } : message,
+        ));
+      });
+      setMessages((current) => current.map((message) =>
+        message.id === assistantId ? { ...message, content: data.reply, truncated: data.truncated } : message,
+      ));
       setInput("");
     } catch (error) {
-      setMessages((current) => current.filter((message) => message.id !== userMessage.id));
+      if (receivedText) {
+        setMessages((current) => current.map((message) =>
+          message.id === assistantId ? { ...message, interrupted: true } : message,
+        ));
+        setInput("");
+      } else {
+        setMessages((current) => current.filter((message) =>
+          message.id !== userMessage.id && message.id !== assistantId,
+        ));
+      }
       setError(error instanceof Error ? error.message : "Something went wrong. Try again.");
     } finally {
+      sendingRef.current = false;
       setIsSending(false);
     }
   }
@@ -76,13 +97,21 @@ export default function Home() {
           <div className="chat-messages" role="log" aria-label="Messages" aria-live="polite" aria-relevant="additions">
             {messages.map((message) => (
               <article className={`chat-message ${message.role}`} key={message.id}>
-                <div className="chat-message-label">{message.role === "user" ? "You" : "Local backend"}</div>
-                <div className="chat-message-content">{message.content}</div>
+                <div className="chat-message-label">
+                  {message.role === "user" ? "You" : "Claude"}
+                  {message.interrupted && <span> · Interrupted</span>}
+                </div>
+                <div className="chat-message-content">
+                  {message.content || <span className="chat-waiting">Waiting for Claude…</span>}
+                  {message.role === "assistant" && isSending && message.id === messages.at(-1)?.id && (
+                    <span className="chat-cursor" aria-hidden="true" />
+                  )}
+                </div>
+                {message.truncated && <p className="chat-message-note">Answer shortened by the output limit.</p>}
               </article>
             ))}
           </div>
         )}
-        {isSending && <p className="chat-thinking" role="status">Sending your message…</p>}
         <div ref={bottomRef} />
       </section>
 
@@ -101,14 +130,14 @@ export default function Home() {
             }}
           />
           <div className="chat-composer-footer">
-            <span className="chat-mode"><span aria-hidden="true" /> Local practice</span>
+            <span className="chat-mode"><span aria-hidden="true" /> Anthropic</span>
             <button className="chat-send" type="submit" disabled={isSending || !input.trim()}>
               {isSending ? "Sending…" : "Send"}<span aria-hidden="true">↑</span>
             </button>
           </div>
         </form>
         <div className="chat-caption">
-          <span>Local backend replies only · AI connection comes next</span>
+          <span>Previous messages aren’t sent yet</span>
           <span>Ctrl / ⌘ + Enter to send</span>
         </div>
       </div>

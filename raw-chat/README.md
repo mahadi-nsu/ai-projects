@@ -1,6 +1,6 @@
 # Raw Chat
 
-Our first GenAI learning project. Chat UI, a browser-to-backend request, and a single-message Anthropic integration are implemented. Provider error diagnosis is the current learning checkpoint.
+Our first GenAI learning project. Single-message Anthropic replies stream into the chat UI. The learner has implemented text-delta extraction and enabled streaming.
 
 ## Stack
 
@@ -31,13 +31,23 @@ For an organization-scoped key, also set `ANTHROPIC_WORKSPACE_ID` to its intende
 ## Current learning checkpoint
 
 - `/`: chat UI with a composer, message list, pending state, error handling, and New chat.
-- `src/lib/send-message.ts`: sends the user's message to `/api/chat` as JSON and returns the backend response to the UI.
-- `/api/chat`: accepts `POST { "message": "Hello" }`, calls Anthropic with that single message, and returns `{ "reply": "..." }`. Invalid JSON or messages return HTTP 400.
+- `src/lib/send-message.ts`: sends JSON to `/api/chat`, supports both complete JSON replies and SSE, and updates the UI as text arrives.
+- `/api/chat`: accepts `POST { "message": "Hello" }`, calls Anthropic with that single message, and streams text events to the browser. A complete-JSON branch remains available for comparison.
+- `src/lib/extract-text-delta.ts`: learner-written extraction function. Returns `delta.text` only from `content_block_delta` events whose delta type is `text_delta`; ignores other event types.
+- `src/lib/sse.ts` and `src/lib/anthropic-stream.ts`: supporting transport code handles partial network chunks, UTF-8, event boundaries, completion, and sanitized errors.
 - `/connection` and `/api/check-key`: the existing Anthropic authentication check.
 
-The chat endpoint reads the server-side key and model configuration, requests a complete response with streaming disabled, and extracts text blocks. It uses a 256-token output limit and a 30-second timeout. Message generation uses API credits. Provider errors are summarized for the browser; the server terminal logs the specific error message with the configured key redacted.
+The chat endpoint uses a 1,024-token output limit and a 30-second timeout. Haiku 5.5 requests explicitly disable thinking for this introductory chat lesson; other model families may require different thinking settings. Message generation uses API credits. Provider errors are summarized for the browser; the server terminal logs the specific initial error message with the configured key redacted. In-stream diagnostics log only the reason, stop reason, and whether text was received.
 
-The current UI still has its earlier **Local backend** label and local-practice caption; updating these is pending. Conversation state lives only in browser memory and resets on refresh. Only the latest message is sent to Anthropic, so prior UI messages do not yet give the model conversation context.
+If generation stops at `max_tokens` after producing text, the UI retains the answer with a note that it was shortened by the output limit. If the entire budget is consumed before answer text appears, the error explains the token-budget cause. Genuine stream interruptions retain partial text and mark the answer interrupted.
+
+The assistant label is **Claude**. Conversation state lives only in browser memory and resets on refresh. Only the latest message is sent to Anthropic, so prior UI messages do not yet give the model conversation context.
+
+### Streaming lesson
+
+The learner implemented `extractTextDelta()` and changed `requestBody.stream` to `true`. Browser Network shows `text/event-stream`; text is appended as events arrive. The frontend also understands JSON replies if streaming is set to `false` for comparison.
+
+There is no automatic fallback that hides streaming errors. Stop/abort controls will be a separate lesson.
 
 The dev script binds to localhost. `.env.local` is ignored by Git; `.env.example` is the shareable template. Never use `NEXT_PUBLIC_` for API secrets or paste real keys into chat.
 
@@ -58,8 +68,11 @@ Reference: [Anthropic List Models API](https://platform.claude.com/docs/en/api/m
 ```sh
 npm run lint
 npm run typecheck
+npm test
 npm run build
 ```
+
+Automated tests use synthetic responses only. They verify framing, progressive delivery, partial errors, incomplete streams, cancellation, thinking-only budget exhaustion, truncation, and the route's Haiku configuration. Integration tests exercise the learner's actual extractor without loading API keys or calling a provider.
 
 ## Next learning steps
 

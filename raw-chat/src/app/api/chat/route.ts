@@ -1,4 +1,8 @@
+import { createAnthropicTextStream } from "@/lib/anthropic-stream";
+import { extractTextDelta } from "@/lib/extract-text-delta";
+
 type AnthropicResponse = {
+  stop_reason?: string;
   content: Array<{
     type: string;
     text?: string;
@@ -62,8 +66,11 @@ export async function POST(request: Request) {
   // 3. Anthropic-এর জন্য request তৈরি করা
   const requestBody = {
     model,
-    max_tokens: 256,
-    stream: false,
+    max_tokens: 1024,
+    // Haiku 5.5 enables thinking by default. This basic chat lesson needs visible text.
+    // Other model families can require different thinking settings.
+    ...(model.startsWith("claude-haiku-5-5") ? { thinking: { type: "disabled" } } : {}),
+    stream: true,
     messages: [
       {
         role: "user",
@@ -71,6 +78,8 @@ export async function POST(request: Request) {
       },
     ],
   };
+
+  const upstreamController = new AbortController();
 
   try {
     const response = await fetch(
@@ -80,7 +89,11 @@ export async function POST(request: Request) {
         headers,
         body: JSON.stringify(requestBody),
         cache: "no-store",
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.any([
+          request.signal,
+          upstreamController.signal,
+          AbortSignal.timeout(30_000),
+        ]),
       }
     );
 
@@ -115,6 +128,26 @@ export async function POST(request: Request) {
       );
     }
 
+    // Streaming transport is ready; the learner supplies the text-event logic.
+    if (requestBody.stream) {
+      if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+        await response.body?.cancel();
+        return Response.json({ error: "The provider did not return an event stream." }, { status: 502 });
+      }
+
+      return new Response(createAnthropicTextStream(response.body, {
+        extractText: extractTextDelta,
+        abort: () => upstreamController.abort(),
+        onError: (details) => console.error("Anthropic stream failed:", details),
+      }), {
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+
     // 4. Response-এর text blocks থেকে উত্তর বের করা
     const data: AnthropicResponse = await response.json();
 
@@ -126,14 +159,16 @@ export async function POST(request: Request) {
 
     if (!reply) {
       return Response.json(
-        { error: "The model returned no text." },
+        { error: data.stop_reason === "max_tokens"
+          ? "The output token limit was reached before any answer text was produced. Check the model's thinking settings or increase max_tokens."
+          : "The model returned no text." },
         { status: 502 }
       );
     }
 
     // আগের frontend এই একই { reply } format বোঝে।
     return Response.json(
-      { reply },
+      { reply, ...(data.stop_reason === "max_tokens" ? { truncated: true } : {}) },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {

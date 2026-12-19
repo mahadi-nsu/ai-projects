@@ -18,4 +18,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Learning workflow
 
-The user writes the learning exercises, one small step at a time. Prepare UI and supporting scaffolding, then give the user code and explanations to apply themselves. Do not complete a learner-owned TODO (currently `src/lib/send-message.ts`) unless the user asks you to implement it. Keep local acknowledgement replies clearly identified until real model integration is added.
+The user writes the learning exercises, one small step at a time. Prepare UI and supporting scaffolding, then give the user code and explanations to apply themselves. Do not complete a learner-owned TODO unless the user asks you to implement it. The user has completed `src/lib/extract-text-delta.ts` and enabled streaming in the chat route; preserve their implementation. Leave the JSON response path available for comparison.
